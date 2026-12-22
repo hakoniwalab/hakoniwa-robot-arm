@@ -182,7 +182,7 @@ This repository's `tools/recipe/<robot>.py` uses that environment to run each ro
 | --- | --- |
 | Host OS | macOS (Apple Silicon) / Ubuntu 24.04 / Windows 11 (native host-only / host+Docker) |
 | ROS 2 | Humble / Jazzy |
-| MuJoCo | 3.16.0 |
+| MuJoCo | 4.2.0 |
 | Python on the Hakoniwa side | 3.12 |
 | Build system | CMake / colcon |
 
