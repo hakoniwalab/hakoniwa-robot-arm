@@ -13,12 +13,10 @@ import sys
 from pathlib import Path
 
 ARM_ROOT = Path(__file__).resolve().parents[2]
-SOURCES = {
-    "hakoniwa-pdu-endpoint": "main",
-    "hakoniwa-pdu-ros": json.loads((ARM_ROOT / "tools/dobot/versions.json").read_text())["hakoniwa-pdu-ros"],
-    "hakoniwa-pdu-rpc": "main",
-    "hakoniwa-pdu-registry": "main",
-}
+SOURCES = json.loads((ARM_ROOT / "tools/dobot/versions.json").read_text())
+# Share pins with Foundation while keeping a separate Core-free ROS environment.
+FOUNDATION = json.loads((ARM_ROOT / "versions/standalone.json").read_text())["foundation"]
+SOURCES["hakoniwa-pdu-endpoint"] = FOUNDATION["hakoniwa-pdu-endpoint"]
 
 
 def run(argv, **kwargs):
@@ -87,35 +85,54 @@ def check_platform(distro):
         raise ValueError("use a ROS terminal outside the Hakoniwa Foundation workspace")
 
 
-def build(root, distro, endpoint, pdu_ros, rpc=None, registry=None):
-    check_platform(distro)
+def check_workspace(root, distro, owner=None):
     identity = {"ros_distro": distro, "architecture": platform.machine(), "system_python": "/usr/bin/python3"}
+    if owner:
+        identity["owner"] = str(owner)
     marker = root / "ros-workspace.json"
     if marker.is_file() and json.loads(marker.read_text())["identity"] != identity:
-        raise ValueError("workspace belongs to another ROS/platform environment; select a fresh --workdir")
-    if not marker.exists() and any((root / name).exists() for name in ("venv", "build", "install", "native")):
-        raise ValueError("unmanaged build artifacts exist; select a fresh ROS workdir")
+        raise ValueError("workspace belongs to another robot or ROS/platform environment; select a fresh --workdir")
+    if not marker.exists() and root.exists():
+        artifacts = ("venv", "build", "install", "native")
+        if (owner and any(root.iterdir())) or any((root / name).exists() for name in artifacts):
+            raise ValueError("unmanaged files exist; select a fresh ROS workdir")
+    return identity
+
+
+def install_python_packages(python, env, with_rpc):
+    pip = [python, "-m", "pip", "install"]
+    run([*pip, "wheel", "setuptools>=68,<80", "packaging>=24,<27", "cffi>=1.16",
+         "jinja2" if with_rpc else "hakoniwa-pdu==1.6.9"], env=env)
+    if with_rpc:
+        # New converters need build_pdu. Use the venv setuptools for Git sources
+        # because Jammy's isolated build can produce UNKNOWN-0.0.0 metadata.
+        revision = FOUNDATION["hakoniwa-pdu-python"]
+        package = f"hakoniwa-pdu @ git+https://github.com/hakoniwalab/hakoniwa-pdu-python.git@{revision}"
+        run([*pip, "--no-build-isolation", package], env=env)
+
+
+def build(root, distro, endpoint, pdu_ros, rpc=None, registry=None, owner=None):
+    check_platform(distro)
+    identity = check_workspace(root, distro, owner)
+    marker = root / "ros-workspace.json"
     ensure_source(endpoint, "hakoniwa-pdu-endpoint")
     ensure_source(pdu_ros, "hakoniwa-pdu-ros")
     root.mkdir(parents=True, exist_ok=True)
     marker.write_text(json.dumps({"identity": identity, "status": "building"}, indent=2) + "\n")
     env = os.environ.copy()
+    env.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", "2")
     for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "HAKO_PDU_ENDPOINT_LIB_DIR", "HAKONIWA_PDU_ENDPOINT_PYTHON_PATH"):
         env.pop(key, None)
     run(["/usr/bin/python3", "-m", "venv", "--system-site-packages", root / "venv"], env=env)
     python = root / "venv/bin/python"
-    packages = ["wheel", "setuptools>=68,<80", "packaging>=24,<27", "cffi>=1.16",
-                "hakoniwa-pdu==1.7.0" if rpc else "hakoniwa-pdu==1.6.9"]
-    if rpc is not None:
-        packages.append("jinja2")
-    run([python, "-m", "pip", "install", *packages], env=env)
+    install_python_packages(python, env, rpc is not None)
     run(["cmake", "-S", endpoint, "-B", root / "build/endpoint",
          "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={root / 'native'}",
          "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
          "-DHAKO_PDU_ENDPOINT_ENABLE_HAKONIWA_CORE=OFF",
          "-DHAKO_PDU_ENDPOINT_BUILD_TESTS=OFF", "-DHAKO_PDU_ENDPOINT_BUILD_EXAMPLES=OFF",
          "-DHAKO_PDU_ENDPOINT_BUILD_TOOLS=OFF", "-DHAKO_PDU_ENDPOINT_BUILD_BENCHMARKS=OFF"], env=env)
-    run(["cmake", "--build", root / "build/endpoint", "--parallel", "2"], env=env)
+    run(["cmake", "--build", root / "build/endpoint"], env=env)
     run(["cmake", "--install", root / "build/endpoint"], env=env)
     library = root / "native/lib/libhakoniwa_pdu_endpoint.so"
     if not library.is_file():
@@ -123,13 +140,16 @@ def build(root, distro, endpoint, pdu_ros, rpc=None, registry=None):
     if rpc is not None:
         ensure_source(rpc, "hakoniwa-pdu-rpc")
         ensure_source(registry, "hakoniwa-pdu-registry")
-        run([python, "-m", "pip", "install", rpc], env=env)
+        # Use the workspace's setuptools and wheel. Jammy's pip can otherwise
+        # build the local project as an empty UNKNOWN-0.0.0 distribution.
+        run([python, "-m", "pip", "install", "--no-build-isolation", rpc], env=env)
+        run([python, "-c", "from hakoniwa_pdu_rpc.service_config_generator import generate"], env=env)
         run(["cmake", "-S", rpc, "-B", root / "build/rpc",
              f"-DCMAKE_PREFIX_PATH={root / 'native'}",
              f"-DCMAKE_INSTALL_PREFIX={root / 'native'}", "-DCMAKE_INSTALL_LIBDIR=lib",
              f"-DHAKONIWA_PDU_REGISTRY_DIR={registry}",
              "-DHAKO_PDU_RPC_BUILD_TESTS=OFF", "-DHAKO_PDU_RPC_BUILD_EXAMPLES=OFF"], env=env)
-        run(["cmake", "--build", root / "build/rpc", "--parallel", "2"], env=env)
+        run(["cmake", "--build", root / "build/rpc"], env=env)
         run(["cmake", "--install", root / "build/rpc"], env=env)
     env["HAKO_PDU_ENDPOINT_SHARED_LIB"] = str(library)
     env["HAKO_PDU_ENDPOINT_PYTHON_BUILD_DIR"] = str(root / "build/endpoint-python")
@@ -180,6 +200,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["build", "doctor", "env"])
     parser.add_argument("--workdir", help="default: HAKONIWA_ROS2_WS")
+    parser.add_argument("--owner", help="bind the workspace to an installer recipe directory")
     parser.add_argument("--ros-distro", choices=["humble", "jazzy"], default=os.environ.get("ROS_DISTRO"))
     parser.add_argument("--endpoint-src", default=os.environ.get("HAKONIWA_PDU_ENDPOINT_SRC"))
     parser.add_argument("--with-rpc", action="store_true", help="Also build Service/Action PDU-RPC support")
@@ -195,7 +216,8 @@ def main():
             build(root, args.ros_distro, source_path(args.endpoint_src, "hakoniwa-pdu-endpoint"),
                   source_path(args.pdu_ros_src, "hakoniwa-pdu-ros"),
                   source_path(args.rpc_src, "hakoniwa-pdu-rpc") if args.with_rpc else None,
-                  source_path(args.pdu_registry_src, "hakoniwa-pdu-registry") if args.with_rpc else None)
+                  source_path(args.pdu_registry_src, "hakoniwa-pdu-registry") if args.with_rpc else None,
+                  args.owner)
         elif args.command == "doctor":
             doctor(root)
         else:

@@ -1,22 +1,24 @@
 # 対応ロボット
 
-ロボットごとにシミュレータの構築手順や実施手順は変わりません。
-あらかじめ設定されているロボット定義ファイルやツールなどを用意しているため、それらのファイルやツールを同じ手順で利用できます。
-
 ## 対応状況
 
-| Robot | ID | レシピ | ロボット定義ファイル(MJCF) | 確認状況 |
-| --- | --- | --- | --- | --- |
-| DOBOT Nova5 | `nova5` | `tools/recipe/nova5.py` | `nova5.contact.xml` | Ubuntu 24.04 native host-ros2、Windows 11 native host-standalone／host+Docker（Jazzy）、macOS host+docker（Jazzy）、Linux arm64 docker-only（Humble／Jazzy）で動作確認済み。 |
-| FAIRINO FR5 | `fr5` | `tools/recipe/fr5.py` | `FR5WM.contact.xml` | ソースとツールを公開。動作確認中。 |
-| SO-101 follower | `so101` | `tools/recipe/so101.py` | `so101.xml` | ソースとツールを公開。動作確認中。 |
-| MathScavator9000 Excavator | `excavator` | `tools/recipe/excavator.py` | `excavator.mobile.xml` | macOS host、WSL2 Ubuntu 24.04、Windows 11 native（いずれもheadless）で走行を動作確認済み。Viewer表示は未確認、掘削は実験的。[実行手順](../procedures/excavator/host-standalone/setup.md)。 |
+[インストーラ](../installation/README.md)と [run コマンド](../operation/README.md)では次の3機種を選択できます。Ubuntu・macOS・Windows の箱庭単体、Ubuntu の ROS 2 Jazzy、Linux の Docker-only で画面なしの試験を行います。Docker-only は専用の `docker/arm.bash` を使います。[CI の検証範囲](../development/ci.md)も参照してください。
 
-FR5とSO-101についても、基本的な実行手順は[Nova5の環境別手順](../README.md)と共通です。ただしFR5では、初回Model Forge時に機種固有のURDF正規化が必要です。詳細は[FR5 source normalization](../../sources/models/fr5/README.md)を参照してください。
+| 機種 | `--robot` | モデル | ROS 2 の指令と関節状態 |
+| --- | --- | --- | --- |
+| DOBOT Nova5 | `nova5` | `nova5.contact.xml` | Dobot 仮想サービス・`/joint_states_robot` |
+| FAIRINO FR5 | `fr5` | `FR5WM.contact.xml` | `/joint_trajectory`・`/joint_states` |
+| SO-101 follower | `so101` | `so101.xml` | `/joint_trajectory`・`/joint_states`（アーム5軸とグリッパー） |
+
+FR5 は [URDF の既知の不整合](../../sources/models/fr5/README.md)を初回に作業コピーで補正します。SO-101 の[キューブ把持](../examples/so101-grasp.md)は専用のデモです。
+
+走行台車と4関節のアームを持つ MathScavator9000 Excavator は [専用 Recipe](../../recipes/excavator/README.md) を使います。`--robot excavator` は未対応です。
+
+KUKA LBR iiwa 14（手首に力覚センサー）は [モデル](../../recipes/iiwa14/iiwa14-model-forge.yaml)と[実行](../../recipes/iiwa14/iiwa14-joint-trajectory-control.yaml)の Recipe を使います。`--robot iiwa14` は未対応です。
 
 ## ロボット名を置き換えるポイント
 
-ロボット名(`<robot>`) には、`nova5`、`fr5`、`so101`、`excavator` を指定できます。
+以下は[開発用の手動構築](../development/README.md)で使うファイル名の読み替えです。Recipe の `<robot>` には、`nova5`、`fr5`、`so101`、`excavator` を指定できます。
 
 | Nova5手順中の項目 | 共通表現 |
 | --- | --- |
@@ -42,7 +44,7 @@ python "$ARM_PACK/tools/recipe/$ROBOT.py" build --headless
 python "$ARM_PACK/tools/recipe/$ROBOT.py" doctor
 ```
 
-その他のオプションもNova5と共通です。
+オプションは機種ごとの Recipe の `--help` で確認してください。
 生成されるファイルは、ロボット名ごとに `HAKONIWA_WORK_DIR`配下のディレクトリ内に作成されます。
 
 ## Robot Model の関節名
@@ -62,7 +64,9 @@ python "$ARM_PACK/tools/recipe/$ROBOT.py" doctor
 
 公開MathScavator9000 URDFを固定revisionから取得し、mesh正規化、4軸position actuator、6輪差動base、隣接contact除外を加えて`excavator.mobile.xml`を生成します。bucket proxy、HField、50個の剛体球によるsoilを含む`excavator.soil.xml`は掘削操作用の実験的PoCで、土質力学モデルではありません。
 
-Nova5 の ROS 2 操作は[公式サービスの手順](../procedures/ros2/arm-operations.md)を参照してください。
+## アームの ROS 2 接続
+
+インストーラで構築した場合は、[仮想アームの操作例](../operation/ros2.md#仮想アームに指令を送る)を使います。Nova5 の対応 API は[公式サービスの手順](dobot-services.md)を参照してください。
 
 ROS 2 TCP設定の生成先も、次のようにロボット名で切り替わります。
 
@@ -70,10 +74,10 @@ ROS 2 TCP設定の生成先も、次のようにロボット名で切り替わ�
 $HAKONIWA_WORK_DIR/recipes/<robot>-joint-trajectory-control/config/ros2-tcp
 ```
 
-HostとDockerを接続する場合は、このロボット固有ディレクトリを`HAKONIWA_ROS2_TCP_CONFIG`へ指定します。異なるロボットの設定を混在させないでください。
+手動の Host + Docker 構成で接続する場合は、このロボット固有ディレクトリを`HAKONIWA_ROS2_TCP_CONFIG`へ指定します。異なるロボットの設定を混在させないでください。
 
 ## 機種固有情報とライセンス
 
 機種固有のモデル取得元、固定revision、変換内容は`recipes/<robot>/`と`sources/models/<robot>/`で管理します。Robot Model本体はGit管理せず、Forgeによってworkへ取得・生成します。
 
-ライセンスと再配布条件は[Robot Modelのライセンス情報](../license/robot-models.md)を参照してください。特にFR5は上流ライセンスが未確定のため、モデルや正規化済みURDFを外部へ再配布しません。Forge前に必要な正規化は[FR5 source normalization](../../sources/models/fr5/README.md)に従い、利用者のwork内で行います。
+ライセンスと再配布条件は[Robot Modelのライセンス情報](../license/robot-models.md)を参照してください。特にFR5は上流ライセンスが未確定のため、モデルや正規化済みURDFを外部へ再配布しません。Forgeは[FR5 source normalization](../../sources/models/fr5/README.md)に従い、利用者のwork内で正規化します。

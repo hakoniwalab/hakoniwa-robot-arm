@@ -1,0 +1,17 @@
+{
+  "hakoniwa-business-pack": "3a2958280d2c95865d1fb20d89de73134bf234e2",
+  "foundation": {
+    "hakoniwa-core-pro": "2cedb9e68aef323f65f392c777fee824d13e1122",
+    "hakoniwa-pdu-endpoint": "881d9aeec63ba67d44f8dfadcef85228da16d96d",
+    "hakoniwa-pdu-bridge-core": "e07190258c1790b37c3b3974fef1930340d8fce0",
+    "hakoniwa-pdu-python": "d248c82ed6c274bd1b422d2ec3674ef90407f50c"
+  },
+  "runtime": {
+    "url": "https://github.com/hakoniwalab/hakoniwa-robot-runtime.git",
+    "revision": "d94af22ef81b8dae52b8094518146673a6846d06"
+  },
+  "recipe": {
+    "hakoniwa-mujoco-robots": "4fa33d8740a65b7b45468ab5e12b07bdb0515ac4",
+    "hakoniwa-mbody-registry": "c43a36e47477eebd5666be037332ceaa9e6a1d7e"
+  }
+}

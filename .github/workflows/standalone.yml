@@ -1,0 +1,230 @@
+name: Standalone arms
+
+on:
+  workflow_call:
+    inputs:
+      smoke:
+        description: Test only Ubuntu 24.04
+        type: boolean
+        default: false
+      robots:
+        description: JSON array of arms or empty for all robots
+        type: string
+        required: false
+  workflow_dispatch:
+    inputs:
+      use_ccache:
+        description: Restore and save compiler results with ccache
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standalone-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lightweight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git ruby cmake python3.12 python3-pytest python3-yaml python3-markdown-it
+      - name: Check documentation and run arm, installer and offline ROS 2 tests
+        run: ./tools/tests/run_lightweight.sh
+
+  standalone:
+    if: inputs.robots != '[]'
+    name: Clean install and smoke (${{ matrix.robot }})${{ matrix.os == 'macos-15' && ' on macOS' || '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.smoke && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15"]') }}
+        robot: ${{ fromJSON(inputs.robots || '["nova5","fr5","so101","excavator"]') }}
+    env:
+      ROBOT: ${{ matrix.robot }}
+      HAKONIWA_WORK_DIR: ${{ github.workspace }}/work-standalone/${{ matrix.robot }}
+      # Core invokes make directly. The other builds go through cmake --build.
+      MAKEFLAGS: "-j4"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      USE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.use_ccache }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 256M
+      LOG_DIR: ${{ github.workspace }}/diagnostics-${{ matrix.robot }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: hakoniwa-robot-arm
+          persist-credentials: false
+      - name: Prepare clean workspace
+        run: |
+          mkdir -p "$LOG_DIR"
+          test ! -e "$HAKONIWA_WORK_DIR"
+          test ! -e /usr/local/hakoniwa
+          for dir in hakoniwa-*/; do
+            test "$dir" = hakoniwa-robot-arm/
+          done
+      - name: Install Ubuntu prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          packages=()
+          if [[ "$USE_CCACHE" == true ]]; then
+            packages+=(ccache)
+          fi
+          sudo apt-get install -y "${packages[@]}" git ruby python3.12 python3.12-venv python3.12-dev \
+            build-essential binutils cmake libboost-dev libgl1-mesa-dev libglfw3-dev
+      - name: Install Apple Silicon prerequisites
+        if: runner.os == 'macOS'
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          xcode-select -p
+          packages=(ruby python@3.12 cmake boost glfw)
+          if [[ "$USE_CCACHE" == true ]]; then
+            packages+=(ccache)
+          fi
+          brew install "${packages[@]}"
+      - name: Restore compiler cache
+        if: env.USE_CCACHE == 'true' && github.event_name != 'schedule'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: arm-ccache-v1-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.robot }}-${{ hashFiles('hakoniwa-robot-arm/versions/standalone.json') }}
+          restore-keys: |
+            arm-ccache-v1-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.robot }}-
+      - name: Enable ccache for C and C++
+        id: enable_ccache
+        if: env.USE_CCACHE == 'true'
+        run: |
+          ccache --version
+          ccache --zero-stats
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+      - name: Check host tools
+        run: ./hakoniwa-robot-arm/install.sh --work-dir "$HAKONIWA_WORK_DIR" --robot "$ROBOT" --check 2>&1 | tee "$LOG_DIR/check.log"
+      - name: Install from scratch
+        timeout-minutes: 40
+        run: |
+          ./hakoniwa-robot-arm/install.sh --work-dir "$HAKONIWA_WORK_DIR" --robot "$ROBOT" --headless --non-interactive \
+            2>&1 | tee "$LOG_DIR/install.log"
+          cp "$HAKONIWA_WORK_DIR/standalone-versions.json" "$LOG_DIR/"
+          cat "$LOG_DIR/standalone-versions.json"
+      - name: Repeat the same installation
+        timeout-minutes: 10
+        run: |
+          ./hakoniwa-robot-arm/install.sh --work-dir "$HAKONIWA_WORK_DIR" --robot "$ROBOT" --headless --non-interactive \
+            2>&1 | tee "$LOG_DIR/reinstall.log"
+          for stage in foundation forge configure runtime; do
+            grep -F "[SKIP] $stage " "$LOG_DIR/reinstall.log"
+          done
+          diff -u "$LOG_DIR/standalone-versions.json" "$HAKONIWA_WORK_DIR/standalone-versions.json"
+      - name: Verify motion and shutdown
+        timeout-minutes: 4
+        run: ./hakoniwa-robot-arm/test.sh --work-dir "$HAKONIWA_WORK_DIR" --robot "$ROBOT" --smoke 2>&1 | tee "$LOG_DIR/smoke.log"
+      - name: Start, inspect and stop the installed simulator
+        timeout-minutes: 3
+        run: |
+          ctl=(./hakoniwa-robot-arm/run.sh --work-dir "$HAKONIWA_WORK_DIR" --robot "$ROBOT")
+          "${ctl[@]}" start
+          "${ctl[@]}" status | grep '"RUNNING"'
+          "${ctl[@]}" stop
+          "${ctl[@]}" status | grep '"TERMINATED"'
+      - name: Replay DualSense inputs and restore the automatic demo
+        if: matrix.robot != 'excavator'
+        timeout-minutes: 12
+        run: |
+          args=(--work-dir "$HAKONIWA_WORK_DIR" --robot "$ROBOT")
+          for attempt in 1 2; do
+            ./hakoniwa-robot-arm/install.sh "${args[@]}" --gamepad --headless --non-interactive
+          done
+          ./hakoniwa-robot-arm/test.sh "${args[@]}" --gamepad --smoke
+          ./hakoniwa-robot-arm/install.sh "${args[@]}" --headless --non-interactive
+          ./hakoniwa-robot-arm/test.sh "${args[@]}" --smoke
+      - name: Reuse a standalone runtime across Nova5 and FR5
+        if: matrix.os == 'ubuntu-24.04' && matrix.robot == 'nova5'
+        timeout-minutes: 30
+        run: |
+          root="$RUNNER_TEMP/shared-arms"
+          for robot in nova5 fr5 nova5; do
+            ./hakoniwa-robot-arm/install.sh --shared-root "$root" --robot "$robot" --headless --non-interactive \
+              2>&1 | tee "$LOG_DIR/shared-$robot.log"
+            if [[ "$robot" == fr5 ]]; then
+              grep -F '[REUSE] Runtime' "$LOG_DIR/shared-fr5.log"
+            fi
+            ./hakoniwa-robot-arm/test.sh --shared-root "$root" --robot "$robot" --smoke
+          done
+          grep -F '[REUSE] Runtime' "$LOG_DIR/shared-nova5.log"
+          ./hakoniwa-robot-arm/install.sh --shared-root "$root" --clean-cache > "$LOG_DIR/cache.log"
+          ./hakoniwa-robot-arm/test.sh --shared-root "$root" --robot fr5 --smoke
+      - name: Stop any remaining test session
+        if: failure() || cancelled()
+        timeout-minutes: 1
+        run: |
+          session="$HAKONIWA_WORK_DIR/recipes/$ROBOT-joint-trajectory-control/runtime/launcher-session.json"
+          if [[ -f "$session" ]]; then
+            python="$HAKONIWA_WORK_DIR/foundation/install/python/bin/python"
+            "$python" hakoniwa-business-pack/tools/workspace.py run -- "$python" \
+              "$PWD/hakoniwa-robot-arm/tools/recipe/$ROBOT.py" stop
+          fi
+      - name: Report ccache statistics
+        if: always() && steps.enable_ccache.outcome == 'success'
+        run: ccache --show-stats | tee "$LOG_DIR/ccache.log"
+      - name: Publish clean weekly compiler cache
+        if: github.event_name == 'schedule'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: arm-ccache-v1-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.robot }}-weekly-${{ github.run_id }}
+      - name: Record host tools and resolved revisions
+        if: always()
+        run: |
+          mkdir -p "$LOG_DIR"
+          {
+            uname -srm
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              sw_vers
+              sysctl machdep.cpu.brand_string hw.ncpu
+              brew --prefix
+              brew list --versions ruby python@3.12 boost glfw
+            else
+              echo "CPUs=$(nproc)"
+              python3.12 --version
+              ruby --version
+            fi
+            echo "MAKEFLAGS=$MAKEFLAGS CMAKE_BUILD_PARALLEL_LEVEL=$CMAKE_BUILD_PARALLEL_LEVEL"
+            cmake --version
+            c++ --version
+            for dir in hakoniwa-*/ "$HAKONIWA_WORK_DIR"/sources/*/hakoniwa-*/; do
+              if [[ -e "$dir/.git" ]]; then
+                printf '%s ' "$dir"
+                git -C "$dir" rev-parse HEAD
+              fi
+            done
+          } | tee "$LOG_DIR/versions.log"
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standalone-${{ matrix.os }}-${{ matrix.robot }}-diagnostics
+          retention-days: 7
+          path: |
+            ${{ env.LOG_DIR }}/*.log
+            ${{ env.LOG_DIR }}/standalone-versions.json
+            ${{ env.HAKONIWA_WORK_DIR }}/recipes/*/logs/*-plant.out
+            ${{ env.HAKONIWA_WORK_DIR }}/recipes/*/logs/*-plant.err
+            ${{ env.HAKONIWA_WORK_DIR }}/recipes/*/logs/*-trajectory-sender.out
+            ${{ env.HAKONIWA_WORK_DIR }}/recipes/*/logs/*-trajectory-sender.err

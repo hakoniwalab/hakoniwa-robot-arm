@@ -143,7 +143,7 @@ if(HAKO_ARM_ENABLE_DOBOT)
     find_package(hakoniwa_pdu_rpc CONFIG REQUIRED)
     add_executable(robot-arm-dobot-asset dobot/main.cpp common/manifest_runtime_app.cpp common/mujoco_viewer.cpp)
     target_compile_features(robot-arm-dobot-asset PRIVATE cxx_std_20)
-    target_compile_definitions(robot-arm-dobot-asset PRIVATE HAKO_ARM_ENABLE_DOBOT=1 HAKO_ARM_ENABLE_VIEWER=$<BOOL:${HAKO_ARM_ENABLE_VIEWER}>)
+    target_compile_definitions(robot-arm-dobot-asset PRIVATE HAKO_ARM_ENABLE_VIEWER=$<BOOL:${HAKO_ARM_ENABLE_VIEWER}>)
     target_include_directories(robot-arm-dobot-asset PRIVATE
         common "${HAKO_RUNTIME_SRC_DIR}" "${HAKO_DOBOT_PDU_DIR}/pdu/types"
         "${HAKO_MUJOCO_ROBOTS_PROJECT_ROOT}/src" "${HAKO_MUJOCO_ROBOTS_PROJECT_ROOT}/include")
@@ -154,7 +154,9 @@ if(HAKO_ARM_ENABLE_DOBOT)
     endif()
     target_link_libraries(robot-arm-dobot-asset PRIVATE hako-robot-arm-manifest-factory
         mujoco-common ${HAKO_LIBMUJOCO} hakoniwa_pdu_rpc::rpc)
-    set_target_properties(robot-arm-dobot-asset PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    set_target_properties(robot-arm-dobot-asset PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin")
     if(WIN32)
         add_custom_command(TARGET robot-arm-dobot-asset POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
