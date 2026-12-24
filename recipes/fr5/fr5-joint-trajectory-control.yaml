@@ -98,15 +98,23 @@ foundation_requirements:
       shared_memory: true
       hako_cmd: true
       python_binding: true
+      callback_assets_shared: true
+      core_shared: true
+    source:
+      revision: 2cedb9e68aef323f65f392c777fee824d13e1122
   hakoniwa-pdu-endpoint:
     capabilities:
       hakoniwa_core: true
       core_callback: true
       python_binding: true
+    source:
+      revision: 881d9aeec63ba67d44f8dfadcef85228da16d96d
   hakoniwa-pdu-bridge-core:
     capabilities:
       hakoniwa_app: true
       web_bridge: true
+    source:
+      revision: e07190258c1790b37c3b3974fef1930340d8fce0
   hakoniwa-pdu-python:
     version:
       min: 1.6.5
@@ -114,6 +122,8 @@ foundation_requirements:
       hako_launcher: true
       launcher_background_lifecycle: true
       shm_backend: true
+    source:
+      revision: d248c82ed6c274bd1b422d2ec3674ef90407f50c
 
 recipe_local_requirements_schema_version: 1
 recipe_local_requirements:

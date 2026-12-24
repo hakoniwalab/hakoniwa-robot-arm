@@ -53,6 +53,9 @@ def test_virtual_mode_publishes_official_api_without_real_driver(monkeypatch):
         'offset_dir': 'offset', 'rpc_output': 'rpc', 'topic_binding': 'topic.json',
     })
     assert [node.name for node in nodes] == ['dobot_virtual_services', 'dobot_virtual_topics']
+    assert [(n.package, n.executable) for n in nodes] == [
+        ('hakoniwa_pdu_ros', 'service-server'), ('hakoniwa_pdu_ros', 'bridge')
+    ]
     assert nodes[0].remappings == [
         (service_name(VIRTUAL_API, name), service_name(DEFAULT_API, name)) for name in SERVICES
     ]

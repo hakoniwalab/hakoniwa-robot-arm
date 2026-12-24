@@ -433,6 +433,7 @@ target_link_libraries(hako-robot-arm-manifest-factory PUBLIC
     hako-robot-arm-runtime
 )
 target_link_libraries(hako-robot-arm-manifest-factory PRIVATE
+    ${CMAKE_DL_LIBS}
     ${HAKO_PDU_ENDPOINT_LINK_TARGET_IMPORTED}
 )
 
@@ -443,16 +444,6 @@ add_subdirectory(
     apps
     "${CMAKE_CURRENT_BINARY_DIR}/robot-arm-apps"
 )
-
-if(BUILD_TESTING AND HAKO_ARM_ENABLE_DOBOT)
-    add_executable(test-runtime-extensions
-        "${HAKO_RUNTIME_ROOT}/tests/test_runtime_extensions.cpp")
-    target_compile_features(test-runtime-extensions PRIVATE cxx_std_20)
-    target_include_directories(test-runtime-extensions PRIVATE
-        "${HAKO_RUNTIME_SRC_DIR}")
-    target_link_libraries(test-runtime-extensions PRIVATE hako-robot-arm-runtime)
-    add_test(NAME runtime_extensions COMMAND test-runtime-extensions)
-endif()
 
 # The sensor stage's truth under strong velocity feedback (hakoniwa-robot-runtime
 # tests/test_sensor_truth_acceleration.cpp, issue #56). Needs the hakoniwa

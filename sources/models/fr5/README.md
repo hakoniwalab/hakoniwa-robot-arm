@@ -9,54 +9,29 @@ FR5のModel Forgeは、固定revisionから取得した原本と、変換に使�
 `tool` fixed jointがあります。この参照は有効なlinkへ解決できないため、そのままではモデル変換へ
 進めません。
 
-Forgeはすべてのjointについてparent／childのlink参照を検査します。不正参照を検出すると、
-取得済みの原本を保持したまま停止し、正規化済みURDFの配置先を表示します。
+Forge はすべての joint の parent と child を検査します。初回は、上記の未定義リンクだけが問題の場合に限り、作業コピーから該当する fixed joint を除去します。別の参照エラーがある場合は保存前に停止します。
 
 ## 手順
 
-最初に通常どおりForgeを実行します。
+インストーラの `--robot fr5`、または箱庭 Workspace で次のコマンドを実行します。
 
 ```bash
 python "$ARM_PACK/tools/recipe/fr5.py" forge
 ```
 
-初回実行は原本を次へ取得します。
+`$HAKONIWA_WORK_DIR/model-forge/fr5/` 配下に次のファイルを保持します。
 
-```text
-$HAKONIWA_WORK_DIR/model-forge/fr5/source/fairino_description/urdf/FR5WM.urdf
-```
+- `source/fairino_description/urdf/FR5WM.urdf` は取得した原本です。
+- `source.json` は原本の取得に成功した時点のリポジトリ、revision、取得対象ファイルの記録です。後続のビルドが失敗しても残ります。
+- `normalized/fairino_description/urdf/FR5WM.urdf` は変換に使用するコピーです。原本のリンクがすべて有効なら同一の内容になります。
+- `install/FR5WM.contact.xml` は実行用モデルです。
 
-表示された不正参照を確認したら、原本を`normalized/`へコピーします。
-
-```bash
-FR5_FORGE_ROOT="$HAKONIWA_WORK_DIR/model-forge/fr5"
-FR5_URDF_REL="fairino_description/urdf/FR5WM.urdf"
-mkdir -p "$FR5_FORGE_ROOT/normalized/$(dirname "$FR5_URDF_REL")"
-cp "$FR5_FORGE_ROOT/source/$FR5_URDF_REL" \
-  "$FR5_FORGE_ROOT/normalized/$FR5_URDF_REL"
-```
-
-`normalized/fairino_description/urdf/FR5WM.urdf`を編集し、次の要素全体を除去します。
-
-- `name="tool"`かつ`type="fixed"`のjoint
-- このjoint内のchildは、定義されていない`gripper_Link`を参照しています
-
-原本の`source/.../FR5WM.urdf`は編集しません。また、コメントアウトされている
-`gripper_Link`を有効化するのではなく、不正な`tool` jointだけを除去します。
-
-編集後、同じForgeコマンドを再実行します。
-
-```bash
-python "$ARM_PACK/tools/recipe/fr5.py" forge
-```
-
-Forgeは`normalized/`のURDFを再検査し、問題がなければ`build/`へコピーしてDAE変換、
-MJCF変換、actuator追加、contact設定を継続します。再実行時に`source/`と`normalized/`は
-削除されません。変換中間物は`build/`、実行用成果物は`install/`へ生成されます。
+手動で調整した `normalized/` のファイルがあれば上書きせず、リンクを再検査して使用します。検査エラーの場合は表示されたリンクと正規化済みファイルを確認し、修正して再実行してください。原本を編集せず、モデルや修正パッチを配布しないでください。
 
 ## 取得定義を変更する場合
 
 `source.yaml`の取得元repository、固定revision、取得対象ファイルを変更する場合は、
 新しい`HAKONIWA_WORK_DIR`を選び、原本の取得と正規化を最初から行ってください。
-既存workの`source/`と`normalized/`は自動更新されません。これは、取得定義だけが新しく、
-実際の変換入力は以前のrevisionという混在や、手編集した正規化結果の意図しない削除を防ぐためです。
+再実行時には `source.json` と現在の取得定義を照合します。記録が一致すれば原本と手動調整した URDF を再利用できます。
+記録のない旧環境や取得定義が一致しない場合は、既存の `source/` と `normalized/` をそのまま残して停止します。
+手動調整がある場合は新しい作業ディレクトリで生成した URDF と比較し、必要な変更だけを反映してください。
