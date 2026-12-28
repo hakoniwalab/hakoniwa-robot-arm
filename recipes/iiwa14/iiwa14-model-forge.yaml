@@ -10,7 +10,7 @@ feasibility: {status: feasible, confidence: high}
 validation:
   status: verified
   verified_at: 2026-11-19
-  summary: The pinned upstream MJCF, license, and thirteen OBJ meshes were forged twice with identical outputs; the wrist wrench during a 90-degree joint-6 sweep matches the model checked against the public KUKA recording within 4e-6 N.
+  summary: The pinned upstream MJCF, license, and thirteen OBJ meshes were forged twice with identical outputs; on macOS arm64 with the Hakoniwa Lab edition, the wrist wrench (checked outside the Hakoniwa runtime) during a 90-degree joint-6 sweep matches the model checked against the public KUKA recording within 4e-6 N.
 
 foundation_contract:
   mode: not_required

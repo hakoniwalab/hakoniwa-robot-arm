@@ -1,6 +1,8 @@
 # 箱庭単体でシミュレータを動かす
 
-Nova5（`nova5`）、FR5（`fr5`）、SO-101（`so101`）から構築済みの機種を選びます。既定は `nova5` です。リポジトリのルートで操作してください。ホストでは同時に1機種だけ起動し、試験や再構築の前には停止します。
+リポジトリのルートで、構築時と同じ機種を指定します。既定は `nova5` です。同時に起動するのは1機種に限り、試験や再構築の前には停止します。
+
+以下の Viewer の例は Nova5（`nova5`）、FR5（`fr5`）、SO-101（`so101`）、[iiwa 14](../advanced/iiwa14.md)（`iiwa14`）向けです。Excavator は [走行・アーム動作の試験と起動・停止](../installation/standalone.md#mathscavator9000-の移動モデル)を参照してください。
 
 ## Ubuntu・macOS でデモを見る
 
@@ -46,4 +48,4 @@ $robot = 'fr5'
 
 `p` で一時停止と再開、`r` でリセット、`q` または Esc で Viewer を閉じます。Viewer を閉じた後も `stop` を実行し、`status` で Launcher の状態を確認してください。
 
-[動かないとき](troubleshooting.md) · [ROS 2 Jazzy から操作する場合](ros2.md)
+[動かないとき](troubleshooting.md) · [ROS 2 Humble・Jazzy から操作する場合](ros2.md)
