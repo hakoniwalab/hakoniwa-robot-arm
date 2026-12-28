@@ -19,57 +19,66 @@ set(HAKONIWA_ROBOT_RUNTIME_ROOT
 
 get_filename_component(HAKO_ROBOT_RUNTIME_SOURCE_DIR
     "${HAKONIWA_ROBOT_RUNTIME_ROOT}" ABSOLUTE)
-if(NOT EXISTS "${HAKO_ROBOT_RUNTIME_SOURCE_DIR}/cmake/HakoniwaRobotRuntimeSources.cmake")
+set(HAKO_ROBOT_RUNTIME_INCLUDE_DIR
+    "${HAKO_ROBOT_RUNTIME_SOURCE_DIR}/include")
+set(HAKO_ROBOT_RUNTIME_SRC_DIR
+    "${HAKO_ROBOT_RUNTIME_SOURCE_DIR}/src")
+
+if(NOT EXISTS "${HAKO_ROBOT_RUNTIME_SRC_DIR}/runtime/actuator_runtime.cpp")
     message(FATAL_ERROR
-        "Runtime source catalog was not found under ${HAKO_ROBOT_RUNTIME_SOURCE_DIR}.\n"
-        "Set HAKONIWA_ROBOT_RUNTIME_ROOT to a checkout with "
-        "cmake/HakoniwaRobotRuntimeSources.cmake.")
+        "hakoniwa-robot-runtime sibling checkout was not found:\n"
+        "  ${HAKO_ROBOT_RUNTIME_SOURCE_DIR}\n"
+        "Clone it next to this repository or set "
+        "HAKONIWA_ROBOT_RUNTIME_ROOT.")
 endif()
-
-set(_hako_default_foundation_prefix
-    "${CMAKE_CURRENT_SOURCE_DIR}/work/foundation/install")
-if(DEFINED ENV{HAKONIWA_HOME} AND
-   NOT "$ENV{HAKONIWA_HOME}" STREQUAL "")
-    set(_hako_default_foundation_prefix "$ENV{HAKONIWA_HOME}")
-endif()
-if(DEFINED ENV{HAKONIWA_FOUNDATION_PREFIX} AND
-   NOT "$ENV{HAKONIWA_FOUNDATION_PREFIX}" STREQUAL "")
-    set(_hako_default_foundation_prefix "$ENV{HAKONIWA_FOUNDATION_PREFIX}")
-endif()
-set(HAKONIWA_FOUNDATION_PREFIX
-    "${_hako_default_foundation_prefix}" CACHE PATH
-    "Hakoniwa Foundation install prefix")
-
-include("${HAKO_ROBOT_RUNTIME_SOURCE_DIR}/cmake/HakoniwaRobotRuntimeSources.cmake")
-
 if(NOT EXISTS
-   "${HAKO_RUNTIME_INCLUDE_DIR}/hakoniwa/robot_runtime/runner/runner.hpp")
+   "${HAKO_ROBOT_RUNTIME_INCLUDE_DIR}/hakoniwa/robot_runtime/runner/runner.hpp")
     message(FATAL_ERROR
         "hakoniwa-robot-runtime public include layout is not prepared:\n"
-        "  ${HAKO_RUNTIME_INCLUDE_DIR}/hakoniwa/robot_runtime\n"
+        "  ${HAKO_ROBOT_RUNTIME_INCLUDE_DIR}/hakoniwa/robot_runtime\n"
         "Expected the runtime public headers under "
         "include/hakoniwa/robot_runtime.")
 endif()
 message(STATUS
     "Hakoniwa robot runtime root: ${HAKO_ROBOT_RUNTIME_SOURCE_DIR}")
 
-add_library(hako-robot-arm-runtime STATIC
+include("${HAKO_ROBOT_RUNTIME_SOURCE_DIR}/cmake/HakoniwaRobotRuntimeSources.cmake")
+set(arm_runtime_sources
     ${HAKO_RUNTIME_ACTUATOR_LOOP_SOURCES}
     ${HAKO_RUNTIME_ACTUATOR_COMPONENTS_SOURCES}
     ${HAKO_RUNTIME_SCALAR_PDU_COMMAND_SOURCES}
     ${HAKO_RUNTIME_HOLD_CONTROLLER_SOURCES}
-    # The Runtime's mobile-base switch (as Urban): MultiDOF body-state outputs
-    # (an object's pose, e.g. for a viewer) and the Ackermann parts it brings.
-    # A manifest without those components runs as before.
     ${HAKO_RUNTIME_MOBILE_BASE_STATE_SOURCES}
-    ${HAKO_RUNTIME_MOBILE_BASE_COMMAND_SOURCES}
+)
+set(arm_endpoint_adapter_sources
+    ${HAKO_RUNTIME_ACTUATOR_PDU_SOURCES}
+    ${HAKO_RUNTIME_MOBILE_BASE_PDU_SOURCES}
+    ${HAKO_RUNTIME_ACKERMANN_STEP_READER_SOURCES}
+    ${HAKO_RUNTIME_PERSON_STEP_READER_SOURCES}
+)
+set(arm_hakoniwa_runner_sources
+    ${HAKO_RUNTIME_RUNNER_FACTORY_SOURCES}
+    ${HAKO_RUNTIME_LOCKSTEP_GATE_SOURCES}
+    ${HAKO_RUNTIME_HAKONIWA_ASSET_DRIVER_SOURCES}
+    ${HAKO_RUNTIME_HAKONIWA_RUNNER_SOURCES}
+    ${HAKO_RUNTIME_CORE_ASYNC_SERVER_SOURCES}
+)
+set(arm_manifest_factory_sources
+    ${HAKO_RUNTIME_MANIFEST_FACTORY_SOURCES}
+    ${HAKO_RUNTIME_ACTUATOR_MANIFEST_SOURCES}
+    ${HAKO_RUNTIME_MOBILE_BASE_MANIFEST_SOURCES}
     ${HAKO_RUNTIME_ASYNC_PIPELINE_SOURCES}
+    ${HAKO_RUNTIME_ROBOT_PLUGIN_SOURCES}
+)
+
+add_library(hako-robot-arm-runtime STATIC
+    ${arm_runtime_sources}
 )
 target_compile_features(hako-robot-arm-runtime PUBLIC cxx_std_20)
 target_compile_definitions(hako-robot-arm-runtime PUBLIC ${HAKO_RUNTIME_MOBILE_BASE_DEFINE}=1)
 target_include_directories(hako-robot-arm-runtime PUBLIC
-    ${HAKO_RUNTIME_INCLUDE_DIR}
-    $<BUILD_INTERFACE:${HAKO_RUNTIME_SRC_DIR}>
+    ${HAKO_ROBOT_RUNTIME_INCLUDE_DIR}
+    $<BUILD_INTERFACE:${HAKO_ROBOT_RUNTIME_SRC_DIR}>
 )
 
 # Controller plugins are opt-in: a manifest component {"kind": "controller",
@@ -204,6 +213,20 @@ set(HAKONIWA_MUJOCO_ROBOTS_ROOT
     "${_hako_default_mujoco_robots_root}" CACHE PATH
     "Sibling checkout of hakoniwa-mujoco-robots")
 
+set(_hako_default_foundation_prefix
+    "${CMAKE_CURRENT_SOURCE_DIR}/work/foundation/install")
+if(DEFINED ENV{HAKONIWA_HOME} AND
+   NOT "$ENV{HAKONIWA_HOME}" STREQUAL "")
+    set(_hako_default_foundation_prefix "$ENV{HAKONIWA_HOME}")
+endif()
+if(DEFINED ENV{HAKONIWA_FOUNDATION_PREFIX} AND
+   NOT "$ENV{HAKONIWA_FOUNDATION_PREFIX}" STREQUAL "")
+    set(_hako_default_foundation_prefix "$ENV{HAKONIWA_FOUNDATION_PREFIX}")
+endif()
+set(HAKONIWA_FOUNDATION_PREFIX
+    "${_hako_default_foundation_prefix}" CACHE PATH
+    "Hakoniwa Foundation install prefix")
+
 get_filename_component(HAKO_MUJOCO_ROBOTS_SOURCE_DIR
     "${HAKONIWA_MUJOCO_ROBOTS_ROOT}" ABSOLUTE)
 set(HAKO_MUJOCO_ROBOTS_CMAKE_SOURCE_DIR
@@ -303,17 +326,17 @@ if(HAKO_ROBOT_ARM_ENABLE_SENSOR)
     target_compile_definitions(hako-robot-arm-mujoco-adapter PRIVATE
         HAKO_MUJOCO_ROBOTS_ENABLE_RAY_CASTER
         HAKO_MUJOCO_ROBOTS_ENABLE_IMAGE_RENDERER)
-    # The image renderer draws with OpenGL through GLFW: the GLFW headers of the
-    # viewer library (the application already links that library).
-    target_include_directories(hako-robot-arm-mujoco-adapter SYSTEM PRIVATE
-        $<TARGET_PROPERTY:mujoco-common,INTERFACE_INCLUDE_DIRECTORIES>)
+    # The image renderer is compiled even when the interactive viewer is disabled.
+    find_package(OpenGL REQUIRED)
+    find_package(glfw3 REQUIRED)
+    target_link_libraries(hako-robot-arm-mujoco-adapter PRIVATE glfw OpenGL::GL)
 endif()
 target_compile_features(hako-robot-arm-mujoco-adapter PUBLIC cxx_std_20)
 target_include_directories(hako-robot-arm-mujoco-adapter PUBLIC
-    ${HAKO_RUNTIME_INCLUDE_DIR}
+    ${HAKO_ROBOT_RUNTIME_INCLUDE_DIR}
 )
 target_include_directories(hako-robot-arm-mujoco-adapter PRIVATE
-    ${HAKO_RUNTIME_SRC_DIR}
+    ${HAKO_ROBOT_RUNTIME_SRC_DIR}
     ${HAKO_MUJOCO_ROBOTS_PROJECT_ROOT}/src
     ${HAKO_MUJOCO_ROBOTS_PROJECT_ROOT}/include
 )
@@ -331,12 +354,7 @@ target_link_libraries(hako-robot-arm-mujoco-adapter PUBLIC
 )
 
 add_library(hako-robot-arm-endpoint-adapter STATIC
-    ${HAKO_RUNTIME_ACTUATOR_PDU_SOURCES}
-    ${HAKO_RUNTIME_MOBILE_BASE_PDU_SOURCES}
-    ${HAKO_RUNTIME_ACKERMANN_STEP_READER_SOURCES}
-    ${HAKO_RUNTIME_ACKERMANN_STEP_SERVICE_SOURCES}
-    ${HAKO_RUNTIME_PERSON_STEP_READER_SOURCES}
-    ${HAKO_RUNTIME_PERSON_STEP_SERVICE_SOURCES}
+    ${arm_endpoint_adapter_sources}
 )
 if(HAKO_ROBOT_ARM_ENABLE_SENSOR)
     target_sources(hako-robot-arm-endpoint-adapter PRIVATE
@@ -347,15 +365,14 @@ if(HAKO_ROBOT_ARM_ENABLE_SENSOR)
 endif()
 target_compile_features(hako-robot-arm-endpoint-adapter PUBLIC cxx_std_20)
 target_include_directories(hako-robot-arm-endpoint-adapter PUBLIC
-    ${HAKO_RUNTIME_INCLUDE_DIR}
-    ${HAKO_RUNTIME_FOUNDATION_HAKONIWA_INCLUDE_DIR}
+    ${HAKO_ROBOT_RUNTIME_INCLUDE_DIR}
+    ${HAKONIWA_FOUNDATION_PREFIX}/include/hakoniwa
 )
 target_include_directories(hako-robot-arm-endpoint-adapter PRIVATE
-    ${HAKO_RUNTIME_SRC_DIR}
+    ${HAKO_ROBOT_RUNTIME_SRC_DIR}
     ${HAKO_MUJOCO_ROBOTS_PROJECT_ROOT}/include
-    # Resolve primitive PDU headers from the same tree as the generated types.
+    ${HAKONIWA_FOUNDATION_PREFIX}/include
     ${HAKO_PDU_TYPES_INCLUDE_DIR_IMPORTED}
-    ${HAKO_RUNTIME_FOUNDATION_INCLUDE_DIR}
 )
 target_include_directories(hako-robot-arm-endpoint-adapter SYSTEM PRIVATE
     ${HAKO_MUJOCO_SOURCE_DIR}
@@ -370,20 +387,16 @@ target_link_libraries(hako-robot-arm-endpoint-adapter PRIVATE
 )
 
 add_library(hako-robot-arm-hakoniwa-runner STATIC
-    ${HAKO_RUNTIME_RUNNER_FACTORY_SOURCES}
-    ${HAKO_RUNTIME_LOCKSTEP_GATE_SOURCES}
-    ${HAKO_RUNTIME_CORE_ASYNC_SERVER_SOURCES}
-    ${HAKO_RUNTIME_HAKONIWA_ASSET_DRIVER_SOURCES}
-    ${HAKO_RUNTIME_HAKONIWA_RUNNER_SOURCES}
+    ${arm_hakoniwa_runner_sources}
 )
 target_compile_features(hako-robot-arm-hakoniwa-runner PUBLIC cxx_std_20)
 target_include_directories(hako-robot-arm-hakoniwa-runner PUBLIC
-    ${HAKO_RUNTIME_INCLUDE_DIR}
+    ${HAKO_ROBOT_RUNTIME_INCLUDE_DIR}
 )
 target_include_directories(hako-robot-arm-hakoniwa-runner PRIVATE
-    ${HAKO_RUNTIME_SRC_DIR}
-    ${HAKO_RUNTIME_FOUNDATION_INCLUDE_DIR}
-    ${HAKO_RUNTIME_FOUNDATION_HAKONIWA_INCLUDE_DIR}
+    ${HAKO_ROBOT_RUNTIME_SRC_DIR}
+    ${HAKONIWA_FOUNDATION_PREFIX}/include
+    ${HAKONIWA_FOUNDATION_PREFIX}/include/hakoniwa
 )
 target_include_directories(hako-robot-arm-hakoniwa-runner SYSTEM PRIVATE
     ${HAKO_MUJOCO_SOURCE_DIR}
@@ -400,9 +413,7 @@ target_link_libraries(hako-robot-arm-hakoniwa-runner PRIVATE
 )
 
 add_library(hako-robot-arm-manifest-factory STATIC
-    ${HAKO_RUNTIME_MANIFEST_FACTORY_SOURCES}
-    ${HAKO_RUNTIME_ACTUATOR_MANIFEST_SOURCES}
-    ${HAKO_RUNTIME_MOBILE_BASE_MANIFEST_SOURCES}
+    ${arm_manifest_factory_sources}
 )
 if(HAKO_ROBOT_ARM_CONTROLLER_PLUGIN)
     target_sources(hako-robot-arm-manifest-factory PRIVATE
@@ -410,17 +421,16 @@ if(HAKO_ROBOT_ARM_CONTROLLER_PLUGIN)
 endif()
 if(HAKO_ROBOT_ARM_ENABLE_SENSOR)
     target_sources(hako-robot-arm-manifest-factory PRIVATE
-        ${HAKO_RUNTIME_SENSOR_MANIFEST_SOURCES}
-)
+        ${HAKO_RUNTIME_SENSOR_MANIFEST_SOURCES})
 endif()
 target_compile_features(hako-robot-arm-manifest-factory PUBLIC cxx_std_20)
 target_include_directories(hako-robot-arm-manifest-factory PUBLIC
-    ${HAKO_RUNTIME_INCLUDE_DIR}
+    ${HAKO_ROBOT_RUNTIME_INCLUDE_DIR}
 )
 target_include_directories(hako-robot-arm-manifest-factory PRIVATE
-    ${HAKO_RUNTIME_SRC_DIR}
-    ${HAKO_RUNTIME_FOUNDATION_PDU_INCLUDE_DIR}
-    ${HAKO_RUNTIME_FOUNDATION_INCLUDE_DIR}
+    ${HAKO_PDU_TYPES_INCLUDE_DIR_IMPORTED}
+    ${HAKO_ROBOT_RUNTIME_SRC_DIR}
+    ${HAKONIWA_FOUNDATION_PREFIX}/include
 )
 target_include_directories(hako-robot-arm-manifest-factory SYSTEM PRIVATE
     ${HAKO_MUJOCO_SOURCE_DIR}
@@ -449,12 +459,12 @@ add_subdirectory(
 # tests/test_sensor_truth_acceleration.cpp, issue #56). Needs the hakoniwa
 # implementation (its ideal force-torque adapter).
 if(BUILD_TESTING AND HAKO_ROBOT_ARM_ENABLE_SENSOR AND "hakoniwa" IN_LIST HAKO_ROBOT_ARM_SENSOR_IMPLEMENTATIONS
-        AND EXISTS "${HAKO_RUNTIME_ROOT}/tests/test_sensor_truth_acceleration.cpp")
+        AND EXISTS "${HAKO_ROBOT_RUNTIME_SOURCE_DIR}/tests/test_sensor_truth_acceleration.cpp")
     add_executable(test-sensor-truth-acceleration
-        "${HAKO_RUNTIME_ROOT}/tests/test_sensor_truth_acceleration.cpp")
+        "${HAKO_ROBOT_RUNTIME_SOURCE_DIR}/tests/test_sensor_truth_acceleration.cpp")
     target_compile_features(test-sensor-truth-acceleration PRIVATE cxx_std_20)
     target_include_directories(test-sensor-truth-acceleration PRIVATE
-        "${HAKO_RUNTIME_SRC_DIR}")
+        "${HAKO_ROBOT_RUNTIME_SRC_DIR}")
     target_include_directories(test-sensor-truth-acceleration SYSTEM PRIVATE
         ${HAKO_MUJOCO_SOURCE_DIR})
     target_link_libraries(test-sensor-truth-acceleration PRIVATE
@@ -467,10 +477,10 @@ endif()
 # host models, as an application that uses the vibration links them.
 if(BUILD_TESTING AND HAKO_ROBOT_ARM_ENABLE_SENSOR AND "hakoniwa" IN_LIST HAKO_ROBOT_ARM_SENSOR_HOST_MODELS)
     add_executable(test-sensor-vibration
-        "${HAKO_RUNTIME_ROOT}/tests/test_sensor_vibration.cpp")
+        "${HAKO_ROBOT_RUNTIME_SOURCE_DIR}/tests/test_sensor_vibration.cpp")
     target_compile_features(test-sensor-vibration PRIVATE cxx_std_20)
     target_include_directories(test-sensor-vibration PRIVATE
-        "${HAKO_RUNTIME_SRC_DIR}")
+        "${HAKO_ROBOT_RUNTIME_SRC_DIR}")
     target_include_directories(test-sensor-vibration SYSTEM PRIVATE
         ${HAKO_MUJOCO_SOURCE_DIR})
     target_link_libraries(test-sensor-vibration PRIVATE

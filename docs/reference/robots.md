@@ -2,23 +2,52 @@
 
 ## 対応状況
 
-[インストーラ](../installation/README.md)と [run コマンド](../operation/README.md)では次の3機種を選択できます。Ubuntu・macOS・Windows の箱庭単体、Ubuntu の ROS 2 Jazzy、Linux の Docker-only で画面なしの試験を行います。Docker-only は専用の `docker/arm.bash` を使います。[CI の検証範囲](../development/ci.md)も参照してください。
+### 対応プラットフォーム
 
-| 機種 | `--robot` | モデル | ROS 2 の指令と関節状態 |
+各行のリンクから構築手順を開けます。この表は**自動構築**の対応範囲を示します。試験した環境は [CI の検証範囲](../development/ci.md)と各手順の確認状況を参照してください。
+
+| 利用構成 | Nova5 | FR5 | SO-101 | Excavator | iiwa 14 |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| [Ubuntu 24.04 単体](../installation/standalone.md#ubuntu-2404) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [macOS 単体（Apple Silicon）](../installation/standalone.md#macosapple-silicon) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Windows 11 x64 単体](../installation/windows.md) | ✅ | ✅ | ✅ | — | — |
+| [Ubuntu 22.04・ROS 2 Humble](../installation/ros2.md#ubuntu-2204humble) | ✅ | ✅ | ✅ | — | — |
+| [Ubuntu 24.04・ROS 2 Jazzy](../installation/ros2.md#ubuntu-2404jazzy) | ✅ | ✅ | ✅ | — | — |
+| [Docker-only（Linux）](../installation/docker.md) | ✅ | ✅ | ✅ | — | — |
+| Host + Docker（[macOS・Linux](../advanced/host-docker/macos-linux.md#自動構築と仮想アームの試験実験版)／[Windows](../advanced/host-docker/windows.md#powershell-での自動構築実験版)） | 🧪 | 🧪 | 🧪 | — | — |
+
+✅ 対応　🧪 実験的な対応　— 対象外
+
+### 共通機能
+
+| 機能 | Nova5 | FR5 | SO-101 | Excavator | iiwa 14 |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| [箱庭単体の自動デモ](../operation/standalone.md) | ✅ | ✅ | ✅ | [✅](../installation/standalone.md#mathscavator9000-の移動モデル) | [✅](../advanced/iiwa14.md) |
+| [OSS センサー](../development/sensors.md) | — | — | 力覚・LiDAR | — | [力覚](../advanced/iiwa14.md#力覚センサーを使う) |
+| [ゲームパッド操作](../installation/standalone.md#dualsense-で手動操作する) | ✅ | ✅ | ✅ | [手動構築](../../recipes/excavator/config/environment/README.md#再生成と実行) | — |
+| [デジタルツイン動作](dobot-services.md) | ✅ | — | — | — | — |
+
+ゲームパッドの自動構築は Ubuntu 24.04 native・macOS（Apple Silicon）向けです。Excavator の操作には専用の macOS 用設定を使います。
+
+ここでいう**デジタルツイン動作**は、メーカーが提供する実機用の制御 API を仮想ロボットでも使い、上位アプリケーションから接続先を切り替えられる機能です。現在は Nova5 の Dobot 公式 ROS 2 サービスの一部に対応します。仮想環境と実機の軌道や安全性の一致は保証しません。[実機接続](../advanced/real-robot.md)には Ubuntu での追加手順が必要です。
+
+## 機種別の特徴
+
+[インストーラ](../installation/README.md)を使った場合は[起動・停止と試験](../operation/README.md)にも同じ `--robot` を指定します。
+
+| 機種 | `--robot` | 基本モデル | 特徴と操作例 |
 | --- | --- | --- | --- |
-| DOBOT Nova5 | `nova5` | `nova5.contact.xml` | Dobot 仮想サービス・`/joint_states_robot` |
-| FAIRINO FR5 | `fr5` | `FR5WM.contact.xml` | `/joint_trajectory`・`/joint_states` |
-| SO-101 follower | `so101` | `so101.xml` | `/joint_trajectory`・`/joint_states`（アーム5軸とグリッパー） |
+| DOBOT Nova5 | `nova5` | `nova5.contact.xml` | 6軸。[Dobot 仮想サービス](dobot-services.md)と `/joint_states_robot` |
+| FAIRINO FR5 | `fr5` | `FR5WM.contact.xml` | 6軸。[URDF の不整合](../../sources/models/fr5/README.md)を初回に作業コピーで補正 |
+| SO-101 follower | `so101` | `so101.xml` | アーム5軸とグリッパー。[キューブ把持](../examples/so101-grasp.md)は専用の軌道を使用 |
+| MathScavator9000 Excavator | `excavator` | `excavator.mobile.xml` | 6輪の走行台車と4関節。[走行と実験的な掘削](../advanced/excavator/README.md)・[Windows 手動構築](../advanced/excavator/windows.md) |
+| KUKA LBR iiwa 14 | `iiwa14` | `iiwa14.xml` | 7軸と[手首の力覚センサー](../advanced/iiwa14.md)。力覚の試験は `--sensors` を指定 |
 
-FR5 は [URDF の既知の不整合](../../sources/models/fr5/README.md)を初回に作業コピーで補正します。SO-101 の[キューブ把持](../examples/so101-grasp.md)は専用のデモです。
-
-走行台車と4関節のアームを持つ MathScavator9000 Excavator は [専用 Recipe](../../recipes/excavator/README.md) を使います。`--robot excavator` は未対応です。
-
-KUKA LBR iiwa 14（手首に力覚センサー）は [モデル](../../recipes/iiwa14/iiwa14-model-forge.yaml)と[実行](../../recipes/iiwa14/iiwa14-joint-trajectory-control.yaml)の Recipe を使います。`--robot iiwa14` は未対応です。
+FR5 と SO-101 の [ROS 2 操作](../operation/ros2.md#仮想アームに指令を送る)には `/joint_trajectory` と `/joint_states` を使います。
 
 ## ロボット名を置き換えるポイント
 
-以下は[開発用の手動構築](../development/README.md)で使うファイル名の読み替えです。Recipe の `<robot>` には、`nova5`、`fr5`、`so101`、`excavator` を指定できます。
+以下は[開発用の手動構築](../development/README.md)で使うファイル名の読み替えです。Recipe の `<robot>` には、`nova5`、`fr5`、`so101`、`iiwa14`、`excavator` を指定できます。
 
 | Nova5手順中の項目 | 共通表現 |
 | --- | --- |
@@ -28,7 +57,7 @@ KUKA LBR iiwa 14（手首に力覚センサー）は [モデル](../../recipes/i
 | `model-forge/nova5/` | `model-forge/<robot>/` |
 | `recipes/nova5-joint-trajectory-control/` | `recipes/<robot>-joint-trajectory-control/` |
 
-たとえば、対象を一度だけ選んで次のように参照できます。`ROBOT`には`nova5`、`fr5`、`so101`、`excavator`のいずれかを指定します。以下は`fr5`の例です。
+たとえば、対象を一度だけ選んで次のように参照できます。`ROBOT`には`nova5`、`fr5`、`so101`、`iiwa14`、`excavator`のいずれかを指定します。以下は`fr5`の例です。
 
 ```bash
 export ROBOT=fr5
@@ -58,6 +87,7 @@ python "$ARM_PACK/tools/recipe/$ROBOT.py" doctor
 | Nova5 | `joint1 joint2 joint3 joint4 joint5 joint6` |
 | FR5 | `j1_joint j2_joint j3_joint j4_joint j5_joint j6_joint` |
 | SO-101 | `shoulder_pan shoulder_lift elbow_flex wrist_flex wrist_roll gripper` |
+| iiwa 14 | `joint1 joint2 joint3 joint4 joint5 joint6 joint7` |
 | MathScavator9000 | `base_chassis_joint chassis_boom_joint boom_stick_joint stick_bucket_joint` |
 
 ## MathScavator9000固有情報

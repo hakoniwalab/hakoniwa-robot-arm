@@ -13,7 +13,7 @@
   <tr>
     <td align="center">DOBOT Nova5 の関節軌道</td>
     <td align="center">SO-101（把持デモ・別手順）</td>
-    <td align="center">ショベルカー（実験的・別手順）</td>
+    <td align="center">ショベルカーの掘削（実験的・別手順）</td>
   </tr>
 </table>
 
@@ -21,12 +21,15 @@
 
 - **DOBOT Nova5**（`--robot nova5`）— 6軸アーム。ROS 2 では仮想 Dobot サービスで操作
 - **FAIRINO FR5**（`--robot fr5`）— 6軸アーム。ROS 2 のトピックで関節軌道を指令
-- **SO-101 follower**（`--robot so101`）— アーム5軸とグリッパー。[把持デモ](docs/examples/so101-grasp.md)は別手順
-- **MathScavator9000 Excavator**（[手動構築](docs/advanced/excavator/README.md)）— 6輪の走行台車と4関節のアーム。掘削は実験的
+- **SO-101 follower**（`--robot so101`）— アーム5軸とグリッパー。[`--sensors`](docs/development/sensors.md) で手首の力覚と LiDAR を利用可能。GIF の[把持デモ](docs/examples/so101-grasp.md)は別手順で準備し、[把持を検証](docs/examples/so101-grasp.md#把持の再生試験)
+- **KUKA LBR iiwa 14**（`--robot iiwa14`）— [7関節のデモと手首の力覚センサーの試験](docs/advanced/iiwa14.md)
+- **MathScavator9000 Excavator**（`--robot excavator`）— [箱庭単体のデモ](docs/installation/standalone.md#mathscavator9000-の移動モデル)で6輪の台車と4関節のアームが動作。[実験的な掘削](docs/advanced/excavator/README.md)は別手順
+
+[機種別の対応プラットフォームと共通機能](docs/reference/robots.md)から、自動構築・手動構築の手順や各機種の実例を確認できます。
 
 ## 対応プラットフォーム
 
-[Nova5・FR5・SO-101](docs/reference/robots.md) の3機種は、次の環境で[インストーラ](docs/installation/README.md)を使えます。
+Nova5・FR5・SO-101 は次の全構成で[インストーラ](docs/installation/README.md)を使えます。Excavator と iiwa 14 は Ubuntu 24.04・macOS（Apple Silicon）の箱庭単体で自動構築できます。
 
 - 箱庭単体 — [Ubuntu 24.04](docs/installation/standalone.md#ubuntu-2404)・[macOS（Apple Silicon）](docs/installation/standalone.md#macosapple-silicon)・[Windows 11 x64](docs/installation/windows.md)
 - ROS 2 連携 — [Ubuntu 22.04 + Humble、Ubuntu 24.04 + Jazzy](docs/installation/ros2.md)
@@ -66,6 +69,7 @@ robot=nova5
 ## さらに試す
 
 - [利用ガイド](docs/README.md) — インストール、起動と停止、トラブルシューティング
+- [SO-101 の非同期 RPC](docs/development/rpc-services.md) — Ubuntu で ServoJ・Stop・GetAngle の通信を試す
 - [実例](docs/examples/README.md) — ゲームパッド、SO-101 のキューブ把持、独自の ROS 2 ノード
 - [応用構成](docs/advanced/README.md) — 実機接続、Host + Docker、ショベルカー
 - [構成と仕組み](docs/design/architecture.md) — 箱庭と MuJoCo の連携

@@ -18,13 +18,13 @@ def demo(robot):
     return json.loads((ROOT / "recipes" / robot / "demo-trajectory.json").read_text())
 
 
-@pytest.mark.parametrize("robot", ["nova5", "fr5", "so101", "excavator"])
+@pytest.mark.parametrize("robot", ["nova5", "fr5", "so101", "excavator", "iiwa14"])
 def test_return_to_start_demo_requires_all_intermediate_excursions(robot):
     trajectory = demo(robot)
     check = motion.MotionCheck(trajectory)
     points = trajectory["points"]
     assert points[0]["positions"] == points[-1]["positions"]
-    assert len(check.targets) == (4 if robot == "excavator" else 6)
+    assert len(check.targets) == {"excavator": 4, "iiwa14": 7}.get(robot, 6)
     for point in (points[0], points[-1]):
         assert not check.observe(check.names, point["positions"])
     for point in points:
@@ -184,3 +184,49 @@ def test_excavator_timeout_reports_last_samples():
     log.read_text.return_value = "base_velocity=[0.4, 0, 0] ctrl=[1, 1, 1, 1, 1, 1]\n"
     with pytest.raises(arm.RecipeError, match="Last samples: .*0.4"):
         arm.wait_for_excavator_stop(log, timeout=0)
+
+
+def test_sensor_values_and_size():
+    from tools.control import read_wrench as sensors
+
+    force = SimpleNamespace(x=3.0, y=4.0, z=0.0)
+    torque = SimpleNamespace(x=0.0, y=0.0, z=0.0)
+    message = SimpleNamespace(wrench=SimpleNamespace(force=force, torque=torque))
+    assert sensors.checked_force(message) == 5
+    torque.y = float("inf")
+    with pytest.raises(ValueError, match="non-finite"):
+        sensors.checked_force(message)
+    cloud = SimpleNamespace(width=4, height=2, point_step=4, row_step=16, data=bytes(32))
+    assert sensors.check_cloud(cloud, 8) == 8
+    with pytest.raises(ValueError, match="LiDAR"):
+        sensors.check_cloud(cloud, 9)
+    cloud.data = bytes(31)
+    with pytest.raises(ValueError, match="LiDAR"):
+        sensors.check_cloud(cloud, 8)
+
+
+def test_sensor_requires_new_publications(monkeypatch):
+    from tools.control import read_wrench as sensors
+
+    manager = Mock()
+    manager.read_pdu_raw_data.side_effect = [bytes(3), b'1', b'1', b'2']
+    monkeypatch.setattr(sensors.time, "sleep", lambda _: None)
+    monkeypatch.setattr(sensors, "sample_time", float)
+    channel = ("robot", "wrist")
+    assert sensors.check_stream(manager, channel, int, int) == [(1, 1), (2, 2)]
+    with pytest.raises(RuntimeError, match="advancing samples"):
+        sensors.check_stream(manager, channel, int, int, timeout=0)
+
+
+def test_iiwa_tool_weight_and_settling(monkeypatch):
+    from tools.control import read_wrench as sensors
+
+    manager = Mock()
+    manager.read_pdu_raw_data.side_effect = [b'1', b'2', b'11', b'12', b'13']
+    monkeypatch.setattr(sensors.time, "sleep", lambda _: None)
+    monkeypatch.setattr(sensors, "sample_time", float)
+    samples = sensors.check_stream(manager, ("IIWA14", "wrist"), int, lambda _: 9.146, count=3, settle=10)
+    assert [stamp for stamp, _ in samples] == [11, 12, 13]
+    sensors.check_tool_weight(samples, 0.9323)
+    with pytest.raises(ValueError, match="wrist force"):
+        sensors.check_tool_weight(samples, 0.9323 + 0.255)

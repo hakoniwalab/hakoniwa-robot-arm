@@ -31,6 +31,29 @@ def workspace(tmp_path, monkeypatch):
     return root
 
 
+def test_rpc_service_selection(tmp_path):
+    config = tmp_path / "service.json"
+    config.write_text("{}")
+    install = ["install", "--robot", "so101", "--rpc-service-config", str(config)]
+    with pytest.raises(SystemExit):
+        cli.arguments(install)
+    for extra in (["--gamepad"], ["--ros2", "jazzy"], ["--shared-root", str(tmp_path)]):
+        with pytest.raises(SystemExit):
+            cli.arguments([*install, "--rpc-manifest", "providers.json", *extra])
+    from install_state import files
+
+    report = {"robot": "so101", "rpc_service_config": str(config), "rpc_digest": files(config)}
+    args = ["run", "--robot", "so101"]
+    with pytest.raises(RuntimeError, match="rpc-service-config"):
+        cli.Installer(cli.arguments([*args, "start"])).check_identity(report)
+    runner = cli.Installer(cli.arguments([*args, "--rpc-service-config", str(config), "start"]))
+    runner.check_identity(report)
+    config.write_text("[]")
+    with pytest.raises(RuntimeError, match="definition changed"):
+        runner.check_identity(report)
+    cli.Installer(cli.arguments([*args, "stop"])).check_identity(report)
+
+
 @pytest.mark.parametrize("robot", cli.ROBOTS)
 def test_robot_inputs(robot):
     args = cli.arguments(["install", "--robot", robot])
@@ -54,7 +77,7 @@ def test_robot_inputs(robot):
     assert all(len(p["positions"]) == len(joints) for p in demo["points"])
 
 
-@pytest.mark.parametrize("robot", cli.ROBOTS)
+@pytest.mark.parametrize("robot", (*cli.ROBOTS, "iiwa14"))
 def test_recipes_cover_the_standalone_pins(robot):
     installer = cli.Installer(cli.arguments(["install", "--robot", robot]))
     pins = json.loads((cli.ROOT / "versions/standalone.json").read_text())
@@ -1160,3 +1183,30 @@ def test_mobile_excavator_uses_separate_standalone_workspace(workspace, monkeypa
     for options in (["--shared-root", "shared"], ["--ros2", "jazzy"]):
         with pytest.raises(SystemExit):
             cli.arguments(["install", "--robot", "excavator", *options])
+
+
+def test_sensor_mode_and_restrictions():
+    for extra in (["--robot", "fr5"], ["--robot", "so101", "--gamepad"], ["--all"],
+                  ["--robot", "so101", "--ros2", "jazzy"], ["--robot", "so101", "--environment", "no"]):
+        with pytest.raises(SystemExit):
+            cli.arguments(["install", "--sensors", *extra])
+    report = {"robot": "so101", "sensors": True}
+    for command in (["run", "start"], ["test", "--smoke"]):
+        args = [*command, "--robot", "so101"]
+        cli.Installer(cli.arguments([*args, "--sensors"])).check_identity(report)
+        with pytest.raises(RuntimeError, match="Sensor mode mismatch"):
+            cli.Installer(cli.arguments(args)).check_identity(report)
+
+
+def test_iiwa_only_supports_standalone():
+    for extra in (["--ros2", "jazzy"], ["--shared-root", "shared"], ["--gamepad"]):
+        with pytest.raises(SystemExit):
+            cli.arguments(["install", "--robot", "iiwa14", *extra])
+    assert "iiwa14" not in cli.ROBOTS
+    args = cli.arguments(["test", "--robot", "iiwa14", "--sensors", "--smoke"])
+    assert args.sensors and args.robot == "iiwa14"
+    recipe = cli.Installer(args).runtime.parent
+    assert json.loads((recipe / "asset-manifest.json").read_text())["model"] == "iiwa14.xml"
+    assert json.loads((recipe / "demo-trajectory.json").read_text())["joint_names"] == [
+        f"joint{i}" for i in range(1, 8)
+    ]

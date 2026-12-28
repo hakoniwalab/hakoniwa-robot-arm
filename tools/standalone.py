@@ -22,6 +22,7 @@ INSTALL = ".\\install.ps1" if sys.platform == "win32" else "./install.sh"
 RUN = ".\\run.ps1" if sys.platform == "win32" else "./run.sh"
 TEST = ".\\test.ps1" if sys.platform == "win32" else "./test.sh"
 ROBOTS = ("nova5", "fr5", "so101")
+SENSOR_ADAPTER = "hakoniwa-sensor-adapter"
 COMPOSER = "hakoniwa-business-pack"
 RUNTIME = "hakoniwa-robot-runtime"
 
@@ -45,13 +46,19 @@ def arguments(argv=None):
     )
     run.add_argument("operation", choices=("start", "status", "stop"))
     run.set_defaults(non_interactive=True, check=False)
+    parser.set_defaults(rpc_service_config=None, rpc_manifest=None, rpc_client=None)
+    for command in (install, run):
+        command.add_argument("--rpc-service-config", type=Path, help="SO-101 Core service definition")
+    install.add_argument("--rpc-manifest", type=Path, help="SO-101 manifest with matching RPC services")
+    install.add_argument("--rpc-client", type=Path, help="start this executable before Core with the service file")
     for command in (install, test, run):
         selection = command.add_mutually_exclusive_group()
-        selection.add_argument("--robot", choices=(*ROBOTS, "excavator"), help="default: nova5")
+        selection.add_argument("--robot", choices=(*ROBOTS, "excavator", "iiwa14"), help="default: nova5")
         if command is install:
             selection.add_argument("--all", action="store_true", help="install the three standard arms")
             selection.add_argument("--list", action="store_true", help="list local installations")
         command.add_argument("--gamepad", action="store_true", help="use the standalone DualSense launcher")
+        command.add_argument("--sensors", action="store_true", help="use standalone reference sensors")
         command.add_argument("--ros2", choices=ROS_HOSTS, help="use the host ROS 2 integration")
         command.add_argument("--shared-root", type=Path, help="shared standalone workspace")
         command.add_argument("--work-dir", type=Path, help="override this robot's work directory")
@@ -86,10 +93,20 @@ def arguments(argv=None):
         if args.cleanup and (not args.shared_root or args.ros2 or args.work_dir or args.inherit_env
                              or args.all or args.list or sys.platform == "win32"):
             parser.error("shared cleanup requires --shared-root on a standalone POSIX installation")
+    if args.rpc_service_config or args.rpc_manifest or args.rpc_client:
+        if (args.robot != "so101" or args.ros2 or args.shared_root or args.gamepad
+                or platform.system() not in ("Linux", "Darwin")):
+            parser.error("RPC services require standalone SO-101 without --ros2, --shared-root or --gamepad")
+        if args.action == "install" and not (args.rpc_service_config and args.rpc_manifest):
+            parser.error("--rpc-service-config and --rpc-manifest are required together")
+        for field in ("rpc_service_config", "rpc_manifest", "rpc_client"):
+            path = getattr(args, field)
+            if path:
+                setattr(args, field, path.expanduser().resolve())
     if args.gamepad:
         from recipe.common.gamepad_profile import resolve_dualsense_profile
 
-        if args.ros2 or args.shared_root or args.robot == "excavator":
+        if args.ros2 or args.shared_root or args.robot not in ROBOTS:
             parser.error("--gamepad requires a standalone arm without --shared-root or --ros2")
         try:
             resolve_dualsense_profile(ROOT)
@@ -100,6 +117,15 @@ def arguments(argv=None):
             parser.error("--all/--list require separate managed directories without --clean")
         if args.list and any((args.check, args.doctor, args.dry_run, args.force, args.update)):
             parser.error("--list cannot be combined with another installation mode")
+    if args.sensors:
+        if (args.robot not in ("so101", "iiwa14") or args.ros2 or args.gamepad or args.shared_root
+                or getattr(args, "rpc_service_config", None)
+                or platform.system() not in ("Linux", "Darwin")):
+            parser.error("--sensors requires standalone SO-101 or iiwa 14 on Ubuntu or macOS")
+        if args.action == "install" and args.environment == "no":
+            parser.error("--sensors requires --environment yes")
+    if args.robot == "iiwa14" and (platform.system() not in ("Linux", "Darwin") or args.ros2 or args.shared_root):
+        parser.error("iiwa 14 requires standalone Ubuntu or macOS without --shared-root")
     if args.robot == "excavator":
         if platform.system() not in ("Linux", "Darwin") or args.ros2 or args.shared_root:
             parser.error("Excavator requires standalone Ubuntu or macOS without --shared-root")
@@ -398,6 +424,12 @@ class Installer:
         if self.ros:
             wanted.update({f"ros2/{name}": pin for name, pin in self.ros.revisions().items()})
         actual = {name: spec["revision"] for name, spec in installed["repositories"].items()}
+        # Adding/removing sensors changes the build inputs. Only a pin change
+        # on an already-installed adapter requires a new generation.
+        if self.args.sensors and SENSOR_ADAPTER in actual:
+            wanted[SENSOR_ADAPTER] = pins["sensors"]["revision"]
+        else:
+            actual.pop(SENSOR_ADAPTER, None)
         source = {"url": model["repo"], "revision": model["revision"]}
         changes = [name for name in sorted(actual.keys() | wanted.keys())
                    if actual.get(name) != wanted.get(name)]
@@ -465,6 +497,16 @@ class Installer:
                 self.mismatch(name, revision, actual)
         self.prepare_foundation(pins, composer)
         self.prepare_recipes({COMPOSER: pins[COMPOSER], **pins["recipe"]}, pins["runtime"])
+        if self.args.sensors:
+            pin = pins["sensors"]["revision"]
+            override = "HAKO_ROBOT_ARM_SENSOR_ADAPTER_ROOT"
+            path = self.select_root(SENSOR_ADAPTER, override, {SENSOR_ADAPTER: pin})
+            self.checkout(SENSOR_ADAPTER, path, pins["sensors"]["url"], pin)
+            # Only the manual Recipe can opt in to third-party sensor libraries.
+            self.env[override] = str(path)
+            self.env["HAKO_ROBOT_ARM_SENSOR_IMPLEMENTATIONS"] = "reference"
+            self.env["HAKO_ROBOT_ARM_SENSOR_LIBRARIES"] = ""
+            self.env["HAKO_ROBOT_ARM_SENSOR_HOST_MODELS"] = ""
         if self.ros:
             self.ros.prepare_sources()
         if self.report.is_file():
@@ -564,24 +606,49 @@ class Installer:
             raise ValueError(f"Invalid installation identity: {path or self.report}")
         if self.args.action != "install" and installed.get("gamepad", False) != self.args.gamepad:
             raise RuntimeError("Launcher mode mismatch. Match --gamepad and --work-dir to the installation.")
+        if self.args.action == "test" or (self.args.action == "run" and self.args.operation == "start"):
+            from install_state import files
+
+            config = self.args.rpc_service_config
+            if installed.get("rpc_service_config") != (str(config) if config else None):
+                raise RuntimeError("Match --rpc-service-config to the installation. RPC replaces the motion demo.")
+            if config and (not config.is_file() or installed.get("rpc_digest") != files(config)):
+                raise RuntimeError("RPC definition changed. Reinstall with --rpc-service-config and --rpc-manifest.")
         if installed.get("ros2") and not self.ros:
             raise RuntimeError(
                 f"Select a standalone HAKONIWA_WORK_DIR or specify --ros2 {installed['ros2']}."
             )
+        if self.args.action != "install" and installed.get("sensors", False) != self.args.sensors:
+            raise RuntimeError("Sensor mode mismatch. Match --sensors and --work-dir to the installation.")
         if installed.get("robot") != self.args.robot:
             self.mismatch("installed robot", self.args.robot, installed.get("robot"))
         if installed.get("ros2") != self.args.ros2:
             self.mismatch("ROS 2", self.args.ros2, installed.get("ros2"))
 
-    def validate_gamepad(self):
+    def validate_launcher(self):
         if self.ros or self.args.robot == "excavator":
             return
         path = self.session.parents[1] / "config/launcher.json"
+        if self.args.rpc_service_config:
+            assets = json.loads(path.read_text())["assets"]
+            plant = assets[0]["args"]
+            if (assets[0]["name"] != "so101-plant" or "--rpc-service-config" not in plant
+                    or plant[plant.index("--rpc-service-config") + 1:][:1] != [str(self.args.rpc_service_config)]
+                    or any(item["name"] != "so101-rpc-client" for item in assets[1:])):
+                raise RuntimeError("Unexpected RPC launcher. Reinstall with the intended --rpc-service-config.")
+            return
         if not self.args.gamepad and not path.is_file():
+            if self.args.sensors:
+                raise RuntimeError("Missing sensor launcher. Reinstall with --sensors.")
             return
         assets = json.loads(path.read_text())["assets"]
         robot = self.args.robot
         names = [item["name"] for item in assets]
+        if self.args.sensors:
+            manifest = str(path.parent / "asset-manifest-sensors.json")
+            if not any(item["name"] == f"{robot}-plant" and item["args"][:2] == ["--manifest", manifest]
+                       for item in assets):
+                raise RuntimeError("Expected a sensor launcher. Reinstall with --sensors.")
         role = "gamepad-controller" if self.args.gamepad else "trajectory-sender"
         if sorted(names) != sorted([f"{robot}-plant", f"{robot}-{role}"]):
             raise RuntimeError("Unexpected launcher. Reinstall with the intended --gamepad setting.")
@@ -614,7 +681,7 @@ class Installer:
             )
         if operation == "start":
             self.prepare_sources()
-            self.validate_gamepad()
+            self.validate_launcher()
             if self.ros:
                 from recipe.ros2_smoke import validate_install
 
@@ -769,8 +836,15 @@ class Installer:
             "model_source": self.model,
             "repositories": repositories,
         }
+        if self.args.sensors:
+            result["sensors"] = True
         if self.args.gamepad:
             result["gamepad"] = True
+        if self.args.rpc_service_config:
+            from install_state import files
+
+            result["rpc_service_config"] = str(self.args.rpc_service_config)
+            result["rpc_digest"] = files(self.args.rpc_service_config)
         if self.ros:
             result["ros2"] = self.args.ros2
         self.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
@@ -827,6 +901,8 @@ class Installer:
                             bootstrap=True)
             self.inside("Forge model", self.cli, "forge")
         mode = ["--headless"] if self.args.headless else []
+        if self.args.sensors:
+            mode.append("--sensors")
         if "configure" in plan.steps:
             self.inside(
                 "Configure launcher",
@@ -836,8 +912,11 @@ class Installer:
                 *(["--environment"] if self.args.environment == "yes" else []),
                 *(["--ros2-tcp"] if self.ros else []),
                 *(["--gamepad"] if self.args.gamepad else []),
+                *(["--rpc-service-config", self.args.rpc_service_config, "--rpc-manifest", self.args.rpc_manifest]
+                  if self.args.rpc_service_config else []),
+                *(["--rpc-client", self.args.rpc_client] if self.args.rpc_client else []),
                 "--realtime-sync-cycle-msec",
-                "50",
+                "2" if self.args.rpc_service_config else "50",
             )
         native = None
         if self.shared:
@@ -854,7 +933,8 @@ class Installer:
                     del self.env["HAKO_ARM_SHARED_BUILD"]
             native.link_asset()
         elif "runtime" in plan.steps:
-            self.inside("Build runtime", self.cli, "build", *mode)
+            self.inside("Build runtime", self.cli, "build", *mode,
+                        *(["--controller-plugin"] if self.args.rpc_service_config else []))
         if self.ros:
             self.ros.build()
         self.inside("Arm doctor", self.cli, "doctor")
@@ -961,7 +1041,7 @@ def execute(args):
             if installer.ros:
                 installer.ros.check_host()
             installer.prepare_sources()
-            installer.validate_gamepad()
+            installer.validate_launcher()
             installer.inside("Arm doctor", installer.cli, "doctor")
             if installer.ros:
                 from recipe.ros2_smoke import smoke
